@@ -9,7 +9,9 @@
   "scripts": {
     "start": "bun bin/agy-switch.js",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:win-arm64": "bun build bin/agy-switch.js --compile --minify --target=bun-windows-arm64 --outfile dist/agy-switch.exe",
+    "build:win-x64": "bun build bin/agy-switch.js --compile --minify --target=bun-windows-x64 --outfile dist/agy-switch-x64.exe"
   },
   "repository": {
     "type": "git",

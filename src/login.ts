@@ -2,7 +2,19 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { harnessBinary } from "./paths.ts";
+import { harnessBinary, home } from "./paths.ts";
+
+/** What a Windows program needs to start, network and profile folders included. Nothing else is passed on. */
+function windowsEnv(): Record<string, string> {
+  if (process.platform !== "win32") return {};
+  const keys = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "HOMEDRIVE", "HOMEPATH"];
+  const env: Record<string, string> = {};
+  for (const k of keys) {
+    const v = process.env[k] ?? process.env[k.toUpperCase()];
+    if (v) env[k] = v;
+  }
+  return env;
+}
 
 export type LoginResult = {
   acpToken: {
@@ -39,7 +51,7 @@ export async function login(opts: {
   if (!binary) {
     throw new Error(
       "Can't start sign-in: the Antigravity server that ships with T3 Code isn't installed. " +
-        "Install T3 Code and use Antigravity in it once, or set AGY_SWITCH_HARNESS to an agy_acp_server.par file.",
+        "Install T3 Code and use Antigravity in it once, or set AGY_SWITCH_HARNESS to the agy_acp_server file (.par, or .exe on Windows).",
     );
   }
 
@@ -58,12 +70,14 @@ export async function login(opts: {
     env: {
       // Deliberately minimal: inherited GEMINI_HOME / API keys would point the
       // harness at another profile or bypass the interactive flow entirely.
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      HOME: process.env.HOME ?? "",
+      PATH: process.env.PATH ?? process.env.Path ?? "/usr/bin:/bin",
+      HOME: home(),
+      ...windowsEnv(),
       GEMINI_HOME: profile,
       AGY_ACP_FORCE_FILE_STORAGE: "1",
       PYTHONUNBUFFERED: "1",
       TMPDIR: join(acpDir, "tmp"),
+      ...(process.platform === "win32" ? { TEMP: join(acpDir, "tmp"), TMP: join(acpDir, "tmp") } : {}),
       // The harness always calls Python's webbrowser.open() on the authorize
       // URL. BROWSER=true turns that into a no-op so --browser alone decides.
       BROWSER: "true",
@@ -192,7 +206,7 @@ export async function login(opts: {
 }
 
 /** Ask Google who the token belongs to and what it may do. */
-async function identify(token: {
+export async function identify(token: {
   client_id: string;
   client_secret: string;
   refresh_token: string;

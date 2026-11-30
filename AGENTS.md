@@ -16,6 +16,13 @@ account they started with. When one refreshes its sign-in, within the hour, it
 writes that account back. Before each batch, check agy-switch current, and
 switch again if it changed back.
 
+A switch never moves the chat you're running in. If you're an agent in a T3 Code
+chat, your own chat keeps its account to the end, so switch before you run low,
+not after: once your account is out of quota you can't run anything. After a
+switch, tell the user to start a new chat to work on the new account. agy runs
+you start yourself after the switch, such as each run of a batch, use the new
+account.
+
 Rank by the quota your runs use: `--for hydrogen` for Hydrogen runs,
 `--for argon` for Argon runs, `--for image` for image generation, `--for claude`
 for Claude runs.
@@ -45,6 +52,7 @@ terminal, the JSON comes on one line.
 | Switch T3 Code and the agy CLI | `agy-switch switch <email> --json` |
 | Record that image generation ran out | `agy-switch ran-out image --resets-in <wait> --json` |
 | List saved accounts with live quota | `agy-switch list --json` |
+| Save the accounts T3 Code and the agy CLI are signed in with now | `agy-switch import --json` |
 
 An account can also be given as the start of its email, its name, or its number
 in `list`. Prefer the full email: it can't match two accounts.
@@ -154,7 +162,8 @@ $ agy-switch switch ben@example.com --json
   expired ones. When any are carried over, `--json` includes `carriedPlugins`.
 
 Then tell the user which account is now in use, which app changed and what it
-used before (`previous`), and the note.
+used before (`previous`), and the note. If you're in a T3 Code chat, add that
+this chat stays on its old account and a new chat uses the new one.
 
 ## How much quota does each account have?
 
@@ -219,8 +228,21 @@ but T3 Code can't use it. `list` and `pick --all` show `canRunAgents: false` and
 `missingScopes: ["aicode"]`.
 
 Only `agy-switch add` fixes this: the user signs in again in a browser and
-approves every permission. No command can do that for them, so tell the user
-instead of retrying.
+approves every permission. Where agy-switch signs in through the agy CLI, as on
+Windows, Google then shows a code that the user pastes back. No command can do
+that for them, so tell the user instead of retrying. They can also use Add
+account in agy-switch's window, which opens with `agy-switch`.
+
+## Saving an account that's already signed in
+
+`agy-switch import --json` saves the accounts T3 Code and the agy CLI are
+signed in with now, with no browser sign-in. It skips accounts already saved
+and ones without the `aicode` permission (in `failed`), and changes no sign-in.
+
+```sh
+$ agy-switch import --json
+{"imported": [{"email": "dev@example.com", "replaced": false}], "alreadySaved": 0}
+```
 
 ## Errors
 
@@ -234,7 +256,7 @@ stdout. Without it, the message goes to stderr.
 | 2 | `cannot_run_agents` | Tell the user the account needs `agy-switch add`. Don't quietly pick another one |
 | 2 | `no_match` | `--for` matched no model group. `groups` lists them |
 | 2 | `usage`, `no_accounts`, `none_can_run_agents` | Fix the command, or tell the user to add an account |
-| 1 | `failed`, `no_t3_signin`, `missing_permission` | Report the message. Don't retry blindly |
+| 1 | `failed`, `no_t3_signin`, `no_signin`, `missing_permission` | Report the message. Don't retry blindly |
 
 Quote the message to the user. Never get around an error by switching to a
 different account without saying so.
@@ -246,6 +268,8 @@ different account without saying so.
   account back, and sessions started after that use it again. The agy CLI does
   this, and no switch can prevent it. Before each batch, check agy-switch
   current, and switch again if it changed back.
+- **That a switch moves your own chat.** It doesn't: the chat you run in keeps
+  its account. New chats and new agy runs use the new one.
 - **That T3 Code and the agy CLI share a sign-in.** T3 Code's Gemini runs read
   a sign-in file in its own profile, not the agy CLI's keychain. For them, check
   `t3` in agy-switch current.
@@ -256,6 +280,9 @@ different account without saying so.
   is written atomically, and a hand edit skips every check. On macOS the agy CLI
   reads its keychain item before its file, so editing the file alone changes
   nothing.
+- **That signing out is how to change accounts.** Never sign out in T3 Code or
+  the agy CLI: that can revoke the saved sign-in, and then the user has to add
+  the account again. Switch instead.
 
 ## Files
 
@@ -263,6 +290,8 @@ different account without saying so.
 | :-- | :-- |
 | Saved accounts | `~/.agy-switch/accounts.json`, mode 0600 |
 | T3 Code sign-in, which its Gemini runs read | `~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token`. Where T3 Code's old Antigravity server left an `acp_token.json` beside it, agy-switch keeps that in step too |
-| agy CLI sign-in | On macOS, the keychain item `gemini`/`antigravity`, read first. Then `~/.gemini/antigravity-cli/antigravity-oauth-token` |
-| The first agy CLI sign-in agy-switch wrote over that isn't a saved account, such as the CLI's own login | `~/.agy-switch/agy-cli-keychain.bak`, mode 0600 |
-| What `add` signs in with | The Antigravity server bundled with T3 Code, or the file in `AGY_SWITCH_HARNESS` |
+| agy CLI sign-in | On macOS, the keychain item `gemini`/`antigravity`, read first. Then `~/.gemini/antigravity-cli/antigravity-oauth-token`, the only one on Windows and Linux |
+| The first agy CLI sign-in agy-switch wrote over that isn't a saved account, such as the CLI's own login (macOS) | `~/.agy-switch/agy-cli-keychain.bak`, mode 0600 |
+| What `add` signs in with | The Antigravity server bundled with T3 Code where it's installed (macOS), or the file in `AGY_SWITCH_HARNESS`. Otherwise the agy CLI, `agy acp --login`: the agy in `AGY_SWITCH_AGY`, `%LOCALAPPDATA%\agy\bin` on Windows, `~/.local/bin`, or PATH |
+| agy's sign-in client, which renews the sign-ins agy makes | `~/.agy-switch/oauth-client.json`, found in the agy binary on first use |
+| agy-switch itself, after `install` (Windows) | `%LOCALAPPDATA%\agy-switch\agy-switch.exe`, on PATH and in the Start menu |

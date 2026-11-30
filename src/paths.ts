@@ -11,11 +11,20 @@ export function home(): string {
 }
 
 /** A path with the home directory shown as ~, for messages. */
-export const tildify = (path: string) => (path.startsWith(home()) ? `~${path.slice(home().length)}` : path);
+export function tildify(path: string): string {
+  const h = home();
+  const win = process.platform === "win32";
+  const inHome = win ? path.toLowerCase().startsWith(h.toLowerCase()) : path.startsWith(h);
+  const shown = inHome ? `~${path.slice(h.length)}` : path;
+  // Forward slashes everywhere, so messages read the same on every system.
+  return win ? shown.replaceAll("\\", "/") : shown;
+}
 
 /** This tool's own account store. Independent of any other Antigravity app. */
 export const storeDir = () => join(home(), ".agy-switch");
 export const storePath = () => join(storeDir(), "accounts.json");
+/** The agy CLI's OAuth client, found in its binary once and kept here. */
+export const oauthClientPath = () => join(storeDir(), "oauth-client.json");
 
 /** The name of the agy CLI's token file, in whichever folder it keeps its data. */
 const AGY_TOKEN_FILE = "antigravity-oauth-token";
@@ -73,16 +82,19 @@ export function harnessBinary(): string | null {
   const root = join(home(), ".t3", "tools", "antigravity-acp");
   if (!existsSync(root)) return null;
 
+  // macOS and Linux ship a Python zipapp. Windows may ship an executable.
+  const names = process.platform === "win32" ? ["agy_acp_server.exe", "agy_acp_server.par"] : ["agy_acp_server.par"];
   for (const platform of readdirSync(root)) {
     const platformDir = join(root, platform);
-    if (!platformDir.startsWith(root)) continue;
     const activePath = join(platformDir, "active.json");
     if (!existsSync(activePath)) continue;
     try {
       const { releaseId } = JSON.parse(readFileSync(activePath, "utf8")) as { releaseId?: string };
       if (!releaseId) continue;
-      const bin = join(platformDir, "versions", releaseId, "agy_acp_server.par");
-      if (existsSync(bin)) return bin;
+      for (const name of names) {
+        const bin = join(platformDir, "versions", releaseId, name);
+        if (existsSync(bin)) return bin;
+      }
     } catch {
       /* try the next platform */
     }

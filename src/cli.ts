@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { login } from "./login.ts";
+import AGENTS_MD from "../AGENTS.md" with { type: "text" };
+import { signInFromRefreshToken, loginWithAgy, readSignIn, agyBinary } from "./agy.ts";
+import { login, type LoginResult } from "./login.ts";
 import { agyTokenPath, harnessBinary, storePath, t3AcpRoot, tildify } from "./paths.ts";
 import { carryPluginOAuth } from "./plugin-auth.ts";
 import { IMAGE_GENERATION, matchGroup, probeQuota, type QuotaGroup } from "./quota.ts";
@@ -36,8 +37,14 @@ Commands
                             doesn't report. Default: the account T3 Code and
                             the agy CLI use
   add [--browser]           Sign in with Google and save the account
+  import                    Save the accounts T3 Code and the agy CLI are signed in with now
   remove <account>          Delete a saved account
   doctor                    Check your setup
+  ui [--port <n>] [--no-open]
+                            Open the graphical window in your browser. So does
+                            agy-switch with no command, as from the Start menu
+  install                   Windows: put agy-switch.exe on your PATH and in the Start menu
+  uninstall                 Windows: undo install. Saved accounts stay
   agent                     Manual for AI agents
 
 <account> is an email, the start of one, a name, or a number from list.
@@ -53,6 +60,8 @@ For AI agents
   for Claude runs.
   When an image call fails on quota, record it with agy-switch ran-out image
   --resets-in <wait>, then switch.
+  A switch never moves a chat already running: switch before you run out, then
+  tell the user that a new chat uses the new account.
   More: agy-switch agent
 
 Exit codes: 0 done, 1 something failed (network, sign-in, setup),
@@ -85,7 +94,11 @@ const COMMANDS: Record<string, { flags: Record<string, "bool" | "value">; maxArg
   "ran-out": { flags: { json: "bool", "resets-in": "value" }, maxArgs: 2 },
   add: { flags: { json: "bool", browser: "bool", "no-browser": "bool", timeout: "value" }, maxArgs: 0 },
   remove: { flags: { json: "bool" }, maxArgs: 1 },
+  import: { flags: { json: "bool" }, maxArgs: 0 },
   doctor: { flags: { json: "bool" }, maxArgs: 0 },
+  ui: { flags: { port: "value", "no-open": "bool", background: "bool" }, maxArgs: 0 },
+  install: { flags: { json: "bool" }, maxArgs: 0 },
+  uninstall: { flags: { json: "bool" }, maxArgs: 0 },
   agent: { flags: {}, maxArgs: 0 },
   help: { flags: {}, maxArgs: 0 },
 };
@@ -575,20 +588,51 @@ async function cmdAdd({ flags }: Parsed) {
   const say = (text: string) => (flags.json ? console.error(text) : console.log(text));
 
   say("Starting Google sign-in…");
-  const result = await login({
-    timeoutMs: seconds * 1000,
-    onUrl: (url) => {
-      if (openBrowser) openInBrowser(url);
-      say(
-        openBrowser
-          ? "\nOpened the sign-in page in your default browser. To add the account from another browser profile, open this link there:\n"
-          : "\nOpen this link in the browser profile of the account you want to add:\n",
-      );
-      say(url);
-      say(`\nWaiting for you to approve. This stops after ${seconds} seconds.`);
-    },
-  });
+  const showUrl = (url: string, after: string) => {
+    if (openBrowser) openInBrowser(url);
+    say(
+      openBrowser
+        ? "\nOpened the sign-in page in your default browser. To add the account from another browser profile, open this link there:\n"
+        : "\nOpen this link in the browser profile of the account you want to add:\n",
+    );
+    say(url);
+    say(after);
+  };
+  // T3 Code's old sign-in server where it's installed (macOS), else the agy CLI's own sign-in.
+  const result = harnessBinary()
+    ? await login({
+        timeoutMs: seconds * 1000,
+        onUrl: (url) => showUrl(url, `\nWaiting for you to approve. This stops after ${seconds} seconds.`),
+      })
+    : await loginWithAgy({
+        timeoutMs: seconds * 1000,
+        onUrl: (url) =>
+          showUrl(url, "\nApprove every permission. Google then shows a code: copy it, paste it here and press Enter.\n"),
+        code: () => readLine(flags.json ? "" : "Code: "),
+      });
+  return saveSignIn(result, flags);
+}
 
+/** One line from stdin, for the code Google shows after sign-in. */
+function readLine(prompt: string): Promise<string> {
+  return new Promise((resolve) => {
+    if (prompt) process.stdout.write(prompt);
+    let text = "";
+    const onData = (chunk: Buffer) => {
+      text += chunk.toString();
+      const end = text.indexOf("\n");
+      if (end < 0) return;
+      process.stdin.off("data", onData);
+      process.stdin.pause();
+      resolve(text.slice(0, end).replace(/\r$/, ""));
+    };
+    process.stdin.on("data", onData);
+    process.stdin.resume();
+  });
+}
+
+/** Save a finished sign-in, refusing one that can't run agents. */
+function saveSignIn(result: LoginResult, flags: Flags) {
   const missing = REQUIRED_SCOPES.filter((s) => !result.grantedScopes.includes(s)).map(scopeLabel);
   if (missing.length > 0) {
     throw new CliError(
@@ -621,6 +665,55 @@ async function cmdAdd({ flags }: Parsed) {
   console.log(`Switch to it with: agy-switch switch ${account.email}`);
 }
 
+/**
+ * Save the accounts T3 Code and the agy CLI are signed in with now, so an
+ * account signed in there needs no second sign-in here.
+ */
+async function cmdImport({ flags }: Parsed) {
+  const saved = new Set(readAccounts().map((a) => a.acpToken.refresh_token));
+  const found = [...new Set([...t3SignIns().map((s) => s.refreshToken), readSignIn(agyTokenPath())])].filter(
+    (t): t is string => Boolean(t),
+  );
+  const fresh = found.filter((t) => !saved.has(t));
+  const imported: { email: string; replaced: boolean }[] = [];
+  const failed: string[] = [];
+  for (const token of fresh) {
+    try {
+      const result = await signInFromRefreshToken(token);
+      if (REQUIRED_SCOPES.some((s) => !result.grantedScopes.includes(s))) {
+        failed.push(`${result.email} can't run agents: its sign-in is missing the aicode permission.`);
+        continue;
+      }
+      const { account, replaced } = upsertAccount({
+        id: randomUUID(),
+        email: result.email,
+        name: result.name || result.email,
+        acpToken: result.acpToken,
+        accessToken: result.accessToken,
+        idToken: result.idToken,
+        googleUserId: result.googleUserId,
+        expiresAt: result.expiresAt,
+        grantedScopes: result.grantedScopes,
+        quota: null,
+        quotaCheckedAt: null,
+        addedAt: new Date().toISOString(),
+        lastUsedAt: null,
+      });
+      imported.push({ email: account.email, replaced });
+    } catch (err) {
+      failed.push(errorText(err));
+    }
+  }
+  if (found.length === 0) {
+    throw new CliError("Neither T3 Code nor the agy CLI is signed in. Sign in there first, or use: agy-switch add", 1, "no_signin");
+  }
+  if (imported.length === 0 && fresh.length === found.length && failed.length > 0) throw new CliError(failed.join(" "));
+  if (flags.json) return printJson({ imported, alreadySaved: found.length - fresh.length, ...(failed.length ? { failed } : {}) });
+  if (imported.length === 0) console.log("The accounts T3 Code and the agy CLI use are already saved.");
+  for (const i of imported) console.log(`${i.replaced ? "Updated" : "Saved"} ${i.email}.`);
+  for (const f of failed) console.log(`Skipped: ${f}`);
+}
+
 function cmdRemove({ args, flags }: Parsed) {
   if (!args[0]) throw usage("remove needs an account, such as: agy-switch remove you@example.com");
   const accounts = readAccounts();
@@ -638,16 +731,13 @@ function cmdRemove({ args, flags }: Parsed) {
 }
 
 function cmdAgent() {
-  try {
-    console.log(readFileSync(new URL("../AGENTS.md", import.meta.url), "utf8"));
-  } catch {
-    throw new CliError("The agent manual, AGENTS.md, is missing from this install. Reinstall agy-switch.");
-  }
+  console.log(AGENTS_MD);
 }
 
 function cmdDoctor({ flags }: Parsed) {
   const accounts = readAccounts();
   const harness = harnessBinary();
+  const agy = agyBinary();
   const t3 = t3SignIns();
   const signedOut = t3.find((s) => !s.refreshToken);
   const active = activeAccounts(accounts);
@@ -659,10 +749,12 @@ function cmdDoctor({ flags }: Parsed) {
     },
     {
       name: "sign-in",
-      ok: Boolean(harness),
+      ok: Boolean(harness || agy),
       detail: harness
         ? "Antigravity server found, so add can sign in"
-        : "Antigravity server not found, so add can't sign in. Install T3 Code and use Antigravity in it once, or set AGY_SWITCH_HARNESS to an agy_acp_server.par file.",
+        : agy
+          ? `add signs in with the agy CLI (${tildify(agy)})`
+          : "Neither the agy CLI nor T3 Code's Antigravity server was found, so add can't sign in. Install the agy CLI from https://antigravity.google/docs/cli/install.",
     },
     {
       name: "t3",
@@ -690,6 +782,30 @@ function cmdDoctor({ flags }: Parsed) {
   table(checks.map((c) => [c.ok ? "ok" : "FAIL", labels[c.name], c.detail]));
 }
 
+async function cmdUi({ flags }: Parsed) {
+  const port = flags.port === undefined ? undefined : Number(flags.port);
+  if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port < 65536)) throw usage("--port takes a port number, such as --port 4747.");
+  const { startUi } = await import("./ui.ts");
+  await startUi({ port, open: flags["no-open"] !== true, background: flags.background === true });
+}
+
+async function cmdInstall({ flags }: Parsed) {
+  const { install } = await import("./install.ts");
+  const done = install();
+  if (flags.json) return printJson(done);
+  console.log(`Installed ${done.exe}.`);
+  if (done.addedToPath) console.log("Added it to your PATH. Open a new terminal to use agy-switch there.");
+  console.log(`Start menu: ${done.shortcut}. Open the window from there, or with: agy-switch`);
+}
+
+async function cmdUninstall({ flags }: Parsed) {
+  const { uninstall } = await import("./install.ts");
+  const done = uninstall();
+  if (flags.json) return printJson(done);
+  console.log("Removed the Start menu shortcut and the PATH entry. Your saved accounts in ~/.agy-switch stay.");
+  if (done.leftExe) console.log(`Delete this file yourself once agy-switch has closed: ${done.leftExe}`);
+}
+
 const RUN: Record<string, (p: Parsed) => void | Promise<void>> = {
   current: cmdCurrent,
   list: cmdList,
@@ -698,14 +814,23 @@ const RUN: Record<string, (p: Parsed) => void | Promise<void>> = {
   switch: cmdSwitch,
   "ran-out": cmdRanOut,
   add: cmdAdd,
+  import: cmdImport,
   remove: cmdRemove,
   doctor: cmdDoctor,
+  ui: cmdUi,
+  install: cmdInstall,
+  uninstall: cmdUninstall,
   agent: cmdAgent,
   help: () => console.log(HELP),
 };
 
 export async function main(argv: string[]) {
   try {
+    // No command, as from a double-click or the Start menu: open the window.
+    if (argv.length === 0) {
+      const { launchApp } = await import("./ui.ts");
+      return await launchApp();
+    }
     const parsed = parseArgs(argv);
     await RUN[parsed.command](parsed);
   } catch (err) {

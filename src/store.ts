@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "./fsutil.ts";
 import { storeDir, storePath } from "./paths.ts";
 
 /** Scopes an Antigravity agent needs. `aicode` is the entitlement; without it
@@ -79,7 +80,7 @@ export function writeStore(store: StoreFile): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
   chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  renameWithRetry(tmp, path);
 }
 
 export function readAccounts(): Account[] {

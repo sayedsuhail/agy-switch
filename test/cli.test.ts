@@ -239,7 +239,7 @@ describe("commands", () => {
       auth_method: "consumer",
       id_token_email: "ben@example.com",
     });
-    expect(statSync(t3File()).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(t3File()).mode & 0o777).toBe(0o600);
     // No acp_token.json made up, and no temporary file left behind.
     expect(readdirSync(t3Dir())).toEqual(["antigravity-oauth-token"]);
   });
@@ -329,7 +329,7 @@ describe("commands", () => {
 
     const bak = join(home, ".agy-switch/agy-cli-keychain.bak");
     expect(readFileSync(bak, "utf8")).toBe(ownLogin);
-    expect(statSync(bak).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(bak).mode & 0o777).toBe(0o600);
   });
 
   test.skipIf(!macOS)("switch keeps no copy of a saved account's keychain sign-in", async () => {
@@ -685,7 +685,7 @@ describe("commands", () => {
     const saved = JSON.parse(readFileSync(pluginSecretsPath(), "utf8"));
     expect(saved[`${scopeBen}/${figmaKey}`]).toEqual(validToken);
     expect(saved[`${scopeBen}/${oldPluginKey}`]).toBeUndefined();
-    expect(statSync(pluginSecretsPath()).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(pluginSecretsPath()).mode & 0o777).toBe(0o600);
     expect(readdirSync(antigravityConfigDir()).filter((f) => f.includes(".tmp-"))).toEqual([]);
   });
 });

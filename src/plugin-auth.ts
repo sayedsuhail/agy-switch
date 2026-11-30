@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "./fsutil.ts";
 import { dirname } from "node:path";
 import { listKeychainItems, readKeychain, writeKeychain } from "./keychain.ts";
 import { antigravityConfigDir, credentialUserScopePath, PLUGIN_KEYCHAIN_SERVICE, pluginSecretsPath } from "./paths.ts";
@@ -224,7 +225,7 @@ function writeAtomicPrivateFile(path: string, content: string): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, content, { mode: 0o600 });
   chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  renameWithRetry(tmp, path);
 }
 
 function encodeKeychainSecret(selection: CarryOverSelection): string {

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "./fsutil.ts";
 import { dirname, join } from "node:path";
 import { readKeychain, writeKeychain } from "./keychain.ts";
 import {
@@ -105,7 +106,7 @@ function writeSignInFile(path: string, text: string): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, text, { mode: 0o600 });
   chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  renameWithRetry(tmp, path);
 }
 
 /**
@@ -157,7 +158,7 @@ export function openInBrowser(url: string): void {
     process.platform === "darwin"
       ? ["open", [url]]
       : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
+        ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
         : ["xdg-open", [url]];
-  execFile(cmd as string, args as string[], () => {});
+  execFile(cmd as string, args as string[], { windowsHide: true }, () => {});
 }
