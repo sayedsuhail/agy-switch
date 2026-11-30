@@ -13,13 +13,17 @@ when an account runs low.
 
 agy-switch isn't affiliated with Google or T3 Code.
 
+This is [sayedsuhail/agy-switch](https://github.com/sayedsuhail/agy-switch), a fork of
+[shahid0/agy-switch](https://github.com/shahid0/agy-switch) that adds Windows support (ARM64 and
+x64), a graphical window, and an installable `agy-switch.exe`.
+
 ## Install
 
 You need [Bun](https://bun.sh), and T3 Code with its Antigravity provider used
 once.
 
 ```sh
-git clone https://github.com/shahid0/agy-switch.git
+git clone https://github.com/sayedsuhail/agy-switch.git
 cd agy-switch
 ln -s "$PWD/bin/agy-switch.js" ~/.local/bin/agy-switch   # or any folder on your PATH
 agy-switch doctor
@@ -31,9 +35,12 @@ You need T3 Code with Antigravity used once, and the [agy CLI](https://antigravi
 (`irm https://antigravity.google/cli/install.ps1 | iex`). On an ARM64 laptop, install T3 Code's
 `arm64.exe` build so nothing runs under x64 emulation.
 
-Build one file that needs no Bun to run, and install it:
+You also need [Bun](https://bun.sh) to build it. Build one file that needs no Bun to run, and
+install it:
 
 ```powershell
+git clone https://github.com/sayedsuhail/agy-switch.git
+cd agy-switch
 bun install
 bun run build:win-arm64        # or build:win-x64 on an Intel or AMD PC
 dist\agy-switch.exe install    # copies it to %LOCALAPPDATA%\agy-switch, adds it to PATH and the Start menu
